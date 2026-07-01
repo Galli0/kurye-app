@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="KampüsKurye Web App">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="KampüsKurye">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <title>KampüsKurye</title>
+  <link rel="manifest" href="manifest.json">
+  <script>
+    // The value below is injected by flutter build, do not touch.
+    var serviceWorkerVersion = null;
+  </script>
+  <script src="flutter.js" defer></script>
+</head>
+
+<body>
+  <!-- Firebase Scripts -->
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js"></script>
+
+  <!-- Firebase Config -->
+  <script>
+    var firebaseConfig = {
+      apiKey: "AIzaSyBdEYU3scWzQczL3mtZskE8HWK9Hw_-bAA",
+      authDomain: "LUTFEN_GERCEK_VERIYI_YAZIN",
+      projectId: "projectkurye",
+      storageBucket: "LUTFEN_GERCEK_VERIYI_YAZIN",
+      messagingSenderId: "LUTFEN_GERCEK_VERIYI_YAZIN",
+      appId: "1:249991364057:web:460d2e2112fbe8deac2dc8",
+      measurementId: "LUTFEN_GERCEK_VERIYI_YAZIN"
+    };
+
+    try {
+      firebase.initializeApp(firebaseConfig);
+      console.log("Firebase initialized successfully");
+    } catch (e) {
+      console.warn("Firebase initialization failed:", e);
+    }
+  </script>
+
+  <!-- Flutter Loader -->
+  <script>
+    window.addEventListener('load', function (ev) {
+      // Modern Flutter Web Loader
+      _flutter.loader.loadEntrypoint({
+        serviceWorker: {
+          serviceWorkerVersion: serviceWorkerVersion,
+        },
+        onEntrypointLoaded: function (engineInitializer) {
+          // Force HTML renderer for compatibility
+          engineInitializer.initializeEngine({
+            renderer: "html",
+            useColorEmoji: true
+          }).then(function (appRunner) {
+            appRunner.runApp();
+          });
+        }
+      });
+    });
+  </script>
+</body>
+
+</html>

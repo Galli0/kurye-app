@@ -1,0 +1,262 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ==========================================
+    // HELPER FUNCTIONS - Security & Validation
+    // ==========================================
+    
+    // Authentication check
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Email verification check
+    function isEmailVerified() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+    
+    // Owner check
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Get user's university from students collection
+    function getUserUniversity() {
+      return get(/databases/$(database)/documents/students/$(request.auth.uid)).data.university;
+    }
+    
+    // Get user's role from students collection
+    function getUserRole() {
+      return get(/databases/$(database)/documents/students/$(request.auth.uid)).data.role;
+    }
+    
+    // Check if user is a guard/security personnel
+    function isGuard() {
+      return isAuthenticated() && getUserRole() == 'guard';
+    }
+    
+    // Check if user is a student
+    function isStudent() {
+      return isAuthenticated() && getUserRole() == 'student';
+    }
+    
+    // Same university check
+    function isSameUniversity(resourceData) {
+      return isAuthenticated() && resourceData.university == getUserUniversity();
+    }
+    
+    // ==========================================
+    // INPUT VALIDATION FUNCTIONS (OWASP A03)
+    // ==========================================
+    
+    // Email validation - must be .edu.tr
+    function isValidEmail(email) {
+      return email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.edu\\.tr$');
+    }
+    
+    // String length validation
+    function isValidLength(str, minLen, maxLen) {
+      return str.size() >= minLen && str.size() <= maxLen;
+    }
+    
+    // String sanitization - no dangerous characters
+    function isSafeString(str) {
+      // Prevent common injection patterns
+      return !str.matches('.*[<>{}$].*');
+    }
+    
+    // University name whitelist (add all valid universities)
+    function isValidUniversity(uni) {
+      return uni in [
+        'Eskişehir Osmangazi Üniversitesi',
+        'Anadolu Üniversitesi',
+        'Eskişehir Teknik Üniversitesi'
+        // Add more universities as needed
+      ];
+    }
+    
+    // Valid order status enum
+    function isValidStatus(status) {
+      return status in ['bekleniyor', 'kabulEdildi', 'reddedildi'];
+    }
+    
+    // ==========================================
+    // STUDENTS COLLECTION (users)
+    // ==========================================
+    // OWASP A01: Broken Access Control - Protected
+    // OWASP A07: Identification and Authentication Failures - Email verified
+    
+    match /students/{studentId} {
+      // Read: Only authenticated, email-verified users can read their own profile
+      allow read: if isOwner(studentId) && isEmailVerified();
+      
+      // Create: Only during registration, must match auth UID
+      // OWASP A03: Injection - Field validation
+      // OWASP A04: Insecure Design - Field whitelisting
+      allow create: if isOwner(studentId) 
+                    && isEmailVerified()
+                    && request.resource.data.keys().hasOnly([
+                      'email', 'university', 'createdAt', 'isActive', 'role'
+                    ])
+                    && isValidEmail(request.resource.data.email)
+                    && isValidUniversity(request.resource.data.university)
+                    && isValidLength(request.resource.data.email, 5, 100)
+                    && request.resource.data.isActive == true
+                    && request.resource.data.role == 'student'
+                    && request.resource.data.createdAt is timestamp;
+      
+      // Update: Can only update specific fields, not critical ones
+      // OWASP A01: Broken Access Control - Prevent privilege escalation
+      allow update: if isOwner(studentId)
+                    && isEmailVerified()
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                      'email', 'university', 'createdAt', 'role'
+                    ]);
+      
+      // Delete: Nobody can delete (data retention)
+      allow delete: if false;
+    }
+    
+    // ==========================================
+    // ORDERS COLLECTION (packages)
+    // ==========================================
+    // OWASP A01: Broken Access Control - University-based isolation
+    // OWASP A05: Security Misconfiguration - Strict rules
+    
+    match /orders/{orderId} {
+      // Read: Students can only read orders from their university
+      // OWASP A01: Broken Access Control - Horizontal privilege escalation prevented
+      allow read: if isStudent() 
+                  && isEmailVerified()
+                  && isSameUniversity(resource.data);
+      
+      // Read for guards: Guards can read all orders (for security screen)
+      allow read: if isGuard() && isEmailVerified();
+      
+      // Create: ONLY guards can create orders
+      // OWASP A01: Broken Access Control - Role-based access
+      // OWASP A03: Injection - Input validation
+      // OWASP A04: Insecure Design - Field whitelisting
+      allow create: if isGuard()
+                    && isEmailVerified()
+                    && request.resource.data.keys().hasOnly([
+                      'studentName', 'phoneNumber', 'dormBlock', 'orderNo',
+                      'note', 'createdAt', 'status', 'companyName', 
+                      'university', 'isNotificationViewed', 'notificationSent'
+                    ])
+                    && isValidStatus(request.resource.data.status)
+                    && isValidLength(request.resource.data.studentName, 2, 100)
+                    && isValidLength(request.resource.data.orderNo, 1, 50)
+                    && isValidLength(request.resource.data.phoneNumber, 10, 15)
+                    && isSafeString(request.resource.data.studentName)
+                    && isSafeString(request.resource.data.orderNo)
+                    && isSafeString(request.resource.data.dormBlock)
+                    && (request.resource.data.note == null || 
+                        isValidLength(request.resource.data.note, 0, 500))
+                    && request.resource.data.createdAt is timestamp;
+      
+      // Update: Only guards can update, with validation
+      // OWASP A04: Insecure Design - Business logic validation
+      allow update: if isGuard()
+                    && isEmailVerified()
+                    && resource.data.university == request.resource.data.university  // University cannot change
+                    && (
+                      // Status transition validation
+                      (resource.data.status == 'bekleniyor' && 
+                       request.resource.data.status in ['kabulEdildi', 'reddedildi'])
+                      || 
+                      // Allow other field updates without status change
+                      resource.data.status == request.resource.data.status
+                    );
+      
+      // Delete: Only guards can delete
+      allow delete: if isGuard() && isEmailVerified();
+    }
+    
+    // ==========================================
+    // SECURITY PERSONNEL COLLECTION
+    // ==========================================
+    
+    match /security/{securityId} {
+      // Only guards can access their own security profile
+      allow read: if isOwner(securityId) && isGuard();
+      
+      // Create: Admin only (handled outside rules)
+      allow create: if false;
+      
+      // Update: Can update own profile BUT NOT role field
+      // OWASP A01: Prevent privilege escalation - Role is READ-ONLY
+      allow update: if isOwner(securityId) 
+                    && isGuard()
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']);
+      
+      // Delete: Nobody can delete
+      allow delete: if false;
+    }
+    
+    // ==========================================
+    // HISTORY COLLECTION
+    // ==========================================
+    
+    match /history/{historyId} {
+      // Read: Guards can read all history
+      allow read: if isGuard() && isEmailVerified();
+      
+      // Create: Only guards (from backend)
+      allow create: if isGuard() && isEmailVerified();
+      
+      // Update/Delete: Nobody can modify history
+      allow update, delete: if false;
+    }
+    
+    // ==========================================
+    // UNIVERSITIES COLLECTION
+    // ==========================================
+    // OWASP A01: Database-backed university validation
+    // Public read for email validation, restricted write
+    match /universities/{universityId} {
+      // Allow public read for university domain validation
+      allow read: if true;
+      
+      // TEMPORARY: Allow all writes for initial auto-seeding (no auth required)
+      // TODO: After seeding verified, change to: allow write: if false;
+      allow write: if true; // Temporarily allow anonymous writes for seeding
+    }
+    
+    // ==========================================
+    // ADMIN USERS COLLECTION
+    // ==========================================
+    // Admin-only access for admin user list
+    match /admin_users/{adminId} {
+      // Only admins can read admin list
+      allow read: if isAuthenticated() && getUserRole() == 'admin';
+      
+      // Nobody can write (managed manually via Firebase Console)
+      allow create, update, delete: if false;
+    }
+    
+    // ==========================================
+    // AUDIT LOGS COLLECTION
+    // ==========================================
+    // Immutable audit trail for admin/guard actions
+    match /audit_logs/{logId} {
+      // Only admins can read logs
+      allow read: if isAuthenticated() && getUserRole() == 'admin';
+      
+      // Guards and admins can create logs (automated)
+      allow create: if (isGuard() || getUserRole() == 'admin') && isEmailVerified();
+      
+      // Nobody can modify/delete logs (immutable audit trail)
+      allow update, delete: if false;
+    }
+    
+    // ==========================================
+    // DEFAULT DENY ALL (OWASP A01)
+    // ==========================================
+    // Block all other collections and documents by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
